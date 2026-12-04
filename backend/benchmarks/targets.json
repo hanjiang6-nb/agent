@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "created_on": "2026-12-04",
+  "status": "targets_not_results",
+  "scope": {
+    "focus": [
+      "任务中断恢复",
+      "工具执行一致性"
+    ],
+    "duration": "三个月目标范围"
+  },
+  "rules": [
+    "目标值不是已完成结果；验收前冻结任务集、预期产物与判定规则。",
+    "使用真实模型、真实工具和真实存储；禁止伪造结果或用 mock 代替验收。",
+    "每次验收记录代码版本或源码摘要、模型标识、提示词与配置摘要、数据集版本、测试环境和原始执行记录；不得保存密钥。",
+    "失败用例计入分母；修复后的重新测试生成独立报告，不覆盖旧结果。模型重试受固定预算约束，不得反复运行后只挑成功结果。",
+    "新增或调整用例必须变更数据集版本并重新验收，不能为了达标缩小分母。",
+    "HTTP 200、模型自述成功、镜像构建成功均不能单独作为业务通过依据。"
+  ],
+  "metrics": [
+    {
+      "id": "real_tools",
+      "target": {
+        "count": 8
+      },
+      "tools": [
+        "calculate",
+        "analyze_text",
+        "search_documents",
+        "read_document",
+        "write_report",
+        "get_artifact",
+        "create_gitlab_issue",
+        "get_gitlab_issue"
+      ],
+      "acceptance": "每个工具有真实输入输出验证；写入工具验证实际产物及权限边界。GitLab 写入验收前明确有权限的测试项目和允许的动作。",
+      "status": "pending"
+    },
+    {
+      "id": "task_completion",
+      "target": {
+        "total": 100,
+        "minimum_passed": 90,
+        "minimum_rate": 0.9
+      },
+      "scenarios": [
+        {
+          "name": "文档检索问答",
+          "count": 25
+        },
+        {
+          "name": "跨文档分析",
+          "count": 25
+        },
+        {
+          "name": "报告生成",
+          "count": 25
+        },
+        {
+          "name": "工单创建",
+          "count": 25
+        }
+      ],
+      "acceptance": "每题提前定义内容、引用、产物和状态要求；成功数除以完整固定任务集100。记录计划要求及实际工具动作，验证预先选定的3—8步任务链路；不通过无意义重复调用凑步数。",
+      "status": "pending"
+    },
+    {
+      "id": "automatic_recovery",
+      "target": {
+        "total": 60,
+        "minimum_passed": 57,
+        "minimum_rate": 0.95
+      },
+      "matrix": [
+        {
+          "boundary": "任务领取后、首次模型请求前",
+          "count": 10
+        },
+        {
+          "boundary": "模型请求发出、响应尚未持久化",
+          "count": 10
+        },
+        {
+          "boundary": "工具请求已持久化、工具执行前",
+          "count": 10
+        },
+        {
+          "boundary": "只读工具已执行、结果尚未持久化",
+          "count": 10
+        },
+        {
+          "boundary": "可核验或幂等写入完成、结果尚未持久化",
+          "count": 10
+        },
+        {
+          "boundary": "步骤结果已持久化、任务完成状态提交前",
+          "count": 10
+        }
+      ],
+      "acceptance": "冻结60个可自动恢复用例；恢复后无需人工修改且产物与状态正确才通过。无幂等能力且无法核验的写入另列未知结果用例，不计为自动恢复成功，也不得声称覆盖所有故障。",
+      "status": "pending"
+    },
+    {
+      "id": "duplicate_writes",
+      "target": {
+        "total": 30,
+        "duplicate_business_writes": 0
+      },
+      "matrix": [
+        {
+          "scenario": "重复提交",
+          "count": 10
+        },
+        {
+          "scenario": "执行重试",
+          "count": 10
+        },
+        {
+          "scenario": "Worker接管",
+          "count": 10
+        }
+      ],
+      "acceptance": "使用受控报告写入和具备明确核验策略的外部写入场景；对照逻辑操作ID核验实际产物，重复次数为0；未执行或丢失应有产物不能算通过。",
+      "status": "pending"
+    },
+    {
+      "id": "concurrent_execution",
+      "target": {
+        "workers": 2,
+        "concurrent_tasks": 20,
+        "duplicate_effective_owners": 0,
+        "stale_state_commits": 0
+      },
+      "acceptance": "20个并发任务实际完成并核验结果；注入租约到期和旧Worker恢复，验证领取互斥与执行版本校验。此指标不等于外部副作用天然恰好执行一次。",
+      "status": "pending"
+    },
+    {
+      "id": "automated_regression",
+      "target": {
+        "minimum_tests": 50
+      },
+      "coverage": [
+        "状态转换",
+        "用户任务隔离与权限拒绝",
+        "工具输入及错误分类",
+        "租约领取与竞争",
+        "过期执行者写入",
+        "幂等参数冲突",
+        "检查点恢复",
+        "未知执行结果",
+        "报告及外部产物核验"
+      ],
+      "acceptance": "可重复运行、有实际断言的行为测试；不以无意义参数组合凑数量，报告区分执行、通过、失败和跳过。",
+      "status": "pending"
+    }
+  ],
+  "delivery": {
+    "required": [
+      "Vue任务状态、步骤、产物与人工处理入口",
+      "用户任务隔离",
+      "Docker本地部署",
+      "GitLab CI检查、测试、镜像构建",
+      "CD部署、健康与业务验证及回滚说明"
+    ],
+    "status": "pending"
+  },
+  "evidence_directory": "var/verification/"
+}

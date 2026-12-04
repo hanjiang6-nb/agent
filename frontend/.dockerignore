@@ -1,0 +1,8 @@
+node_modules
+.npm-cache
+.tooling
+dist
+evidence
+.git
+.env
+*.local

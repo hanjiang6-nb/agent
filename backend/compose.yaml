@@ -1,0 +1,77 @@
+name: agent-workbench-learning
+
+services:
+  api:
+    build: .
+    image: agent-workbench-learning-api
+
+    ports:
+      - "127.0.0.1:18081:8000"
+
+    volumes:
+      - ./var/knowledge:/data/knowledge:ro
+
+    environment: &app_environment
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: ${APP_DB_USER:?请在 .env 中设置 APP_DB_USER}
+      DB_PASSWORD: ${APP_DB_PASSWORD:?请在 .env 中设置 APP_DB_PASSWORD}
+
+      LLM_BASE_URL: ${LLM_BASE_URL}
+      LLM_MODEL: ${LLM_MODEL}
+      LLM_API_KEY: ${LLM_API_KEY:?请配置模型密钥}
+      LLM_PROXY: ${LLM_PROXY:-}
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    image: agent-workbench-learning-api
+
+    command: [ "python", "-m", "app.worker" ]
+
+    environment: *app_environment
+
+    volumes:
+      - ./var/knowledge:/data/knowledge:ro
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    stop_grace_period: 360s
+
+  migrate:
+    image: agent-workbench-learning-api
+    profiles: ["maintenance"]
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?请配置数据库管理密码}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17.11-bookworm
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置数据库密码}
+
+    volumes:
+      - ./var/postgres:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 3s
+      retries: 10

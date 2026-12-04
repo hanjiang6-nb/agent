@@ -1,0 +1,11 @@
+services:
+  frontend:
+    image: nginx:stable-alpine
+    ports:
+      - "127.0.0.1:18180:80"
+    environment:
+      API_UPSTREAM: ${AGENT_API_UPSTREAM:-host.docker.internal:18081}
+    volumes:
+      - ./dist:/usr/share/nginx/html:ro
+      - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+    restart: unless-stopped

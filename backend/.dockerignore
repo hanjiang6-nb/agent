@@ -1,0 +1,8 @@
+.env
+.env.*
+secrets/
+var/
+.git/
+.venv/
+__pycache__/
+*.pyc

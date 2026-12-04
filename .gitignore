@@ -1,0 +1,57 @@
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc
+
+# Dependencies, build output, IDEs and caches
+.venv/
+venv/
+node_modules/
+.npm-cache/
+.tooling/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+.idea/
+.vscode/
+
+# Local data, models, logs and exports
+var/
+frontend/evidence/
+data/
+models/
+!backend/app/models/
+*.sqlite*
+*.db
+*.dump
+*.log
+*.zip
+*.tar
+*.gz
+*.safetensors
+*.gguf
+
+# Requirement attachments are not published
+*PRD*
+*prd*
+*需求*
+*.xlsx
+*.xls
+*.docx
+*.doc
+*.pdf
+*.pptx
+*.ppt
+
+# Historical entry point depends on removed legacy modules
+/run.py
