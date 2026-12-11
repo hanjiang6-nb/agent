@@ -9,9 +9,12 @@ class ToolRegistry:
     def __init__(self, tools: Iterable[ToolSpec]):
         self._tools: dict[str, ToolSpec] = {}
         for tool in tools:
-            if tool.name in self._tools:
-                raise ValueError(f"工具名称重复：{tool.name}")
-            self._tools[tool.name] = tool
+            self.register(tool)
+
+    def register(self, tool: ToolSpec) -> None:
+        if tool.name in self._tools:
+            raise ValueError(f"工具名称重复：{tool.name}")
+        self._tools[tool.name] = tool
 
     def get(self, name: str) -> ToolSpec | None:
         return self._tools.get(name)

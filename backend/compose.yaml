@@ -4,6 +4,7 @@ services:
   api:
     build: .
     image: agent-workbench-learning-api
+    restart: unless-stopped
 
     ports:
       - "127.0.0.1:18081:8000"
@@ -22,6 +23,16 @@ services:
       LLM_MODEL: ${LLM_MODEL}
       LLM_API_KEY: ${LLM_API_KEY:?请配置模型密钥}
       LLM_PROXY: ${LLM_PROXY:-}
+      FEISHU_APP_ID: ${FEISHU_APP_ID:-}
+      FEISHU_APP_SECRET: ${FEISHU_APP_SECRET:-}
+      FEISHU_ALLOWED_CHAT_IDS: ${FEISHU_ALLOWED_CHAT_IDS:-}
+      FEISHU_TASK_PUBLISHER_IDS: ${FEISHU_TASK_PUBLISHER_IDS:-}
+      FEISHU_PROXY: ${FEISHU_PROXY:-}
+      EMPLOYEE_OPERATOR_TOKEN: ${EMPLOYEE_OPERATOR_TOKEN:-}
+      FEISHU_BITABLE_APP_TOKEN: ${FEISHU_BITABLE_APP_TOKEN:-}
+      FEISHU_TASKS_TABLE_ID: ${FEISHU_TASKS_TABLE_ID:-}
+      FEISHU_RISKS_TABLE_ID: ${FEISHU_RISKS_TABLE_ID:-}
+      FEISHU_BITABLE_BASE_URL: ${FEISHU_BITABLE_BASE_URL:-https://feishu.cn}
 
     depends_on:
       db:
@@ -29,6 +40,7 @@ services:
 
   worker:
     image: agent-workbench-learning-api
+    restart: unless-stopped
 
     command: [ "python", "-m", "app.worker" ]
 
@@ -57,8 +69,57 @@ services:
       db:
         condition: service_healthy
 
+  feishu:
+    image: agent-workbench-learning-api
+    command: ["python", "-m", "app.integrations.feishu.collector"]
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: ${APP_DB_USER}
+      DB_PASSWORD: ${APP_DB_PASSWORD}
+      FEISHU_APP_ID: ${FEISHU_APP_ID:-}
+      FEISHU_APP_SECRET: ${FEISHU_APP_SECRET:-}
+      FEISHU_ALLOWED_CHAT_IDS: ${FEISHU_ALLOWED_CHAT_IDS:-}
+      FEISHU_PROXY: ${FEISHU_PROXY:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  feishu-events:
+    image: agent-workbench-learning-api
+    command: ["python", "-m", "app.integrations.feishu.event_receiver"]
+    environment: *app_environment
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+  task-sync:
+    image: agent-workbench-learning-api
+    command: ["python", "-m", "app.integrations.feishu.task_collector"]
+    environment: *app_environment
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "from app.integrations.feishu.task_collector import healthcheck; healthcheck()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
   db:
     image: postgres:17.11-bookworm
+    restart: unless-stopped
+
+    # Local database clients (DBeaver); container clients still use db:5432.
+    ports:
+      - "127.0.0.1:15432:5432"
 
     environment:
       POSTGRES_DB: ${POSTGRES_DB}

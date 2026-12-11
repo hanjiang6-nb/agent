@@ -2,7 +2,7 @@ server {
     listen 80;
     server_name _;
     root /usr/share/nginx/html;
-    index index.html;
+    index employee.html;
     server_tokens off;
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy same-origin always;
@@ -16,7 +16,9 @@ server {
         proxy_connect_timeout 3s;
         proxy_read_timeout 35s;
         proxy_next_upstream off;
-        proxy_intercept_errors on;
+        # Keep application error details (configuration/permissions) intact.
+        # Nginx-generated connection errors still use the error_page below.
+        proxy_intercept_errors off;
         error_page 502 503 504 =503 @backend_unavailable;
     }
     location @backend_unavailable {

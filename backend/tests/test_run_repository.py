@@ -16,6 +16,8 @@ from app.models.run import Run
 from app.repositories.runs import create_run, get_run
 from app.repositories.run_execution import claim_next_run, finish_run
 from app.repositories.run_lease import LEASE_SECONDS, renew_lease
+from app.agent.checkpoint import AgentCheckpoint
+from app.repositories.run_checkpoint import save_checkpoint
 
 
 class RunRepositoryTests(unittest.TestCase):
@@ -196,7 +198,7 @@ class RunRepositoryTests(unittest.TestCase):
 
     def test_expiration_while_waiting_for_row_lock(self):
         # 真实行锁竞争：请求发起时有效，拿到锁时已过期。
-        for operation in (self.renew, self.finish):
+        for operation in (self.renew, self.finish, self.save):
             with self.subTest(operation=operation.__name__):
                 self.create()
                 run = self.claim()
@@ -211,6 +213,142 @@ class RunRepositoryTests(unittest.TestCase):
                         holder.execute(select(func.pg_sleep(3)))
                         self.assertFalse(future.done(), "请求应在等待真实数据库行锁")
                     self.assertFalse(future.result(timeout=10), "取得行锁后必须重新检查租约期限")
+
+    def save(self, run, sequence=1, **changes):
+        checkpoint = AgentCheckpoint(
+            sequence=sequence, phase="model_ready", round_number=1,
+            max_model_rounds=5, messages=[{"role": "user", "content": run["goal"]}],
+            steps=[], tool_trace=[],
+        )
+        values = dict(run_id=run["id"], worker_id=run["worker_id"],
+                      execution_version=run["execution_version"], checkpoint=checkpoint)
+        values.update(changes)
+        return save_checkpoint(**values, session_factory=self.factory)
+
+    def test_checkpoint_sequence_and_committed_visibility(self):
+        self.create()
+        run = self.claim()
+        self.assertFalse(self.save(run, sequence=2))
+        self.assertTrue(self.save(run))
+        self.assertFalse(self.save(run))
+        self.assertFalse(self.save(run, sequence=3))
+        self.assertTrue(self.save(run, sequence=2))
+        with self.factory() as session:
+            checkpoint = session.get(Run, run["id"]).checkpoint
+            self.assertEqual(checkpoint["sequence"], 2)
+            self.assertEqual(checkpoint["messages"][0]["content"], run["goal"])
+
+    def test_checkpoint_requires_owner_version_and_lease(self):
+        self.create()
+        run = self.claim()
+        self.assertFalse(self.save(run, worker_id="old-worker"))
+        self.assertFalse(self.save(run, execution_version=0))
+        with self.factory.begin() as session:
+            session.execute(update(Run).where(Run.id == run["id"]).values(
+                lease_expires_at=func.clock_timestamp() - timedelta(seconds=1)
+            ))
+        self.assertFalse(self.save(run))
+        with self.factory() as session:
+            self.assertIsNone(session.get(Run, run["id"]).checkpoint)
+
+    def test_checkpoint_not_updated_after_finish(self):
+        self.create()
+        run = self.claim()
+        self.assertTrue(self.save(run))
+        self.assertTrue(self.finish(run))
+        self.assertFalse(self.save(run, sequence=2))
+        with self.factory() as session:
+            self.assertEqual(session.get(Run, run["id"]).checkpoint["sequence"], 1)
+
+    def test_concurrent_checkpoint_writes_have_one_winner(self):
+        self.create()
+        run = self.claim()
+        barrier = Barrier(2)
+
+        def submit():
+            barrier.wait(timeout=10)
+            return self.save(run)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(submit) for _ in range(2)]
+            self.assertEqual(sorted(f.result(timeout=10) for f in futures), [False, True])
+
+    def expire(self, run):
+        with self.factory.begin() as session:
+            session.execute(update(Run).where(Run.id == run["id"]).values(
+                lease_expires_at=func.clock_timestamp() - timedelta(seconds=1)
+            ))
+
+    def test_takeover_preserves_checkpoint_and_first_start(self):
+        self.create()
+        old = self.claim("worker-a")
+        self.assertEqual(old["claim_kind"], "new")
+        self.assertTrue(self.save(old))
+        with self.factory() as session:
+            snapshot = session.get(Run, old["id"]).checkpoint
+        self.expire(old)
+        new = self.claim("worker-b")
+        self.assertEqual(new["id"], old["id"])
+        self.assertEqual(new["claim_kind"], "recovered")
+        self.assertEqual(new["worker_id"], "worker-b")
+        self.assertEqual(new["execution_version"], old["execution_version"] + 1)
+        self.assertEqual(new["started_at"], old["started_at"])
+        self.assertEqual(new["checkpoint"], snapshot)
+        self.assertGreater(new["lease_expires_at"], old["lease_expires_at"])
+
+    def test_takeover_does_not_claim_valid_lease_or_terminal_tasks(self):
+        self.create()
+        active = self.claim()
+        self.assertIsNone(self.claim("worker-b"))
+        self.assertTrue(self.finish(active))
+        self.expire(active)
+        self.assertIsNone(self.claim("worker-b"))
+
+    def test_two_workers_racing_for_expired_run_have_one_winner(self):
+        self.create()
+        old = self.claim()
+        self.expire(old)
+        barrier = Barrier(2)
+
+        def take(worker):
+            barrier.wait(timeout=10)
+            return self.claim(worker)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(take, worker) for worker in ("worker-b", "worker-c")]
+            winners = [run for future in futures if (run := future.result(timeout=10)) is not None]
+        self.assertEqual(len(winners), 1)
+        self.assertEqual(winners[0]["id"], old["id"])
+        self.assertEqual(winners[0]["execution_version"], 2)
+
+    def test_old_execution_cannot_write_after_takeover(self):
+        self.create()
+        old = self.claim("worker-a")
+        self.assertTrue(self.save(old))
+        self.expire(old)
+        new = self.claim("worker-b")
+        self.assertFalse(self.renew(old))
+        self.assertFalse(self.save(old, sequence=2))
+        self.assertFalse(self.finish(old))
+        self.assertTrue(self.renew(new))
+        self.assertTrue(self.save(new, sequence=2))
+        self.assertTrue(self.finish(new))
+
+    def test_locked_expired_task_is_skipped(self):
+        self.create("expired")
+        old = self.claim()
+        self.expire(old)
+        new_task = self.create("pending")
+        with self.factory.begin() as holder:
+            holder.execute(select(Run.id).where(Run.id == old["id"]).with_for_update()).one()
+            self.assertEqual(self.claim("worker-b")["id"], new_task["id"])
+        self.assertEqual(self.claim("worker-b")["id"], old["id"])
+
+    def test_renewed_task_is_not_taken_over(self):
+        self.create()
+        old = self.claim()
+        self.assertTrue(self.renew(old))
+        self.assertIsNone(self.claim("worker-b"))
 
 
 if __name__ == "__main__":

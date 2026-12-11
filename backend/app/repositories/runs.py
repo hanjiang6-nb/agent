@@ -28,4 +28,5 @@ def get_run(
 ) -> dict | None:
     with session_factory() as session:
         run = session.get(Run, run_id)
-        return run.to_dict() if run is not None else None
+        # 旧教学接口未鉴权，绝不能返回包含工作数据的内部分析任务。
+        return run.to_dict() if run is not None and run.kind == "general" else None

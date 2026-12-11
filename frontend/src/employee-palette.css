@@ -1,0 +1,20 @@
+:root {
+  --dot-paper: #faf8f3;
+  --dot-ink: #312c26;
+  --dot-muted: #746b61;
+  --dot-rule: #e4dfd6;
+  --dot-accent: #aa4a2a;
+  --dot-soft: #f3e3d7;
+  --dot-serif: Georgia, "Noto Serif SC", "Songti SC", SimSun, serif;
+  --dot-sans: "Segoe UI Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--dot-paper);
+  color: var(--dot-ink);
+  color-scheme: light;
+  font-family: var(--dot-sans);
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+button, select, input, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+svg { vertical-align: middle; flex-shrink: 0; }

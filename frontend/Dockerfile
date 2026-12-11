@@ -2,7 +2,7 @@ FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY index.html vite.config.js api.js ./
+COPY index.html employee.html vite.config.js api.js ./
 COPY src ./src
 COPY contracts ./contracts
 RUN npm run build

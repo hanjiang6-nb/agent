@@ -1,65 +1,42 @@
-# Agent Runtime Workbench
+# 飞书项目助理
 
-以 Python、FastAPI、SQLAlchemy、PostgreSQL 和 Vue 构建的 Agent 执行平台学习项目。
-当前重点是原生 Tool Calling 执行循环，以及后台任务执行的可靠性。
+团队在飞书群里分工、布置任务、补充进展，在多维表格里跟进交付。项目助理将一个授权群作为一个项目组，从群消息和任务表中保留证据，协助负责人分派任务、回答进度问题和处置风险。
 
-## 当前能力
+打开[飞书项目助理](http://127.0.0.1:18180/)，使用本地 `backend/.env` 中的 `EMPLOYEE_OPERATOR_TOKEN` 连接服务。首页可直接提问、查看主动提醒和继续当前网页身份的历史对话。[接口文档](http://127.0.0.1:18081/docs)
 
-- OpenAI 兼容接口接入千问模型，支持多轮工具调用与步骤记录。
-- 三个真实工具：计算、文本统计、文件关键词检索。
-- 任务创建、查询和 PostgreSQL 持久化。
-- 独立 Worker 原子领取任务、执行版本校验、条件结果提交。
-- 60 秒任务租约、15 秒心跳、过期续租和结果提交拦截。
-- Alembic 数据库迁移、健康检查及真实数据库测试。
-- 保留 Vue 前端源码；其旧接口契约尚未与当前学习后端完成联调。
+## 跟进一个项目任务
 
-检查点恢复、自动接管、工具写入幂等、用户隔离和 CI/CD 是后续目标，尚未完成。
-`backend/benchmarks/targets.json` 记录验收目标，不代表已达到的指标。
+点首页的主动提醒即可围绕该事项继续聊，每轮回答可展开依据。管理订阅和任务请进[项目工作台](http://127.0.0.1:18180/#overview)，排查采集请进[消息与同步](http://127.0.0.1:18180/#sync)。[主动提醒与连续追问](backend/docs/主动提醒与连续追问.md)
 
-## 代码阅读路线
+1. 在授权群中说明人员职责，随后发布具体任务。采集服务保存原话、发言人、回复与提及关系。
+2. 后台 Worker 根据会话上下文识别任务和职责，检查发布权限与成员身份。含义不清时保留待澄清状态。
+3. 助理对照已有任务，登记口头任务并规划同步。写入多维表格前复核当前记录，写完后读回。反向同步识别系统自身的写入，避免循环通知。
+4. 在工作台跟进分派、任务状态、冲突和原始讨论。群内问答和已授权私聊使用对应项目与会话上下文。
+5. 任务变化或新证据可以触发调查。负责人核对发现、确认或驳回，确认的风险由后台写回飞书风险表，并保留反馈和处理记录。
+6. 在对话里说“催一下这项任务的测试”，助理可沿用刚讨论的任务，查当前项目的测试职责，把催办交给飞书发送。展开该轮的“催办回执”可查看是否已送达。任务或职责有歧义时，助理先追问。
 
-```text
-POST /api/v1/runs
-  → repositories/runs.py：创建 pending 任务
-  → worker.py：后台轮询
-  → repositories/run_execution.py：原子领取
-  → worker_heartbeat.py：并行运行 Agent 和心跳
-  → agent/runtime.py：模型 → 工具 → 模型
-  → repositories/run_execution.py：校验租约并保存结果
-GET /api/v1/runs/{id}
-```
+## 网页关闭后如何提醒
 
-`POST /api/v1/agent/chat` 是直接执行路径，不经过后台任务队列。
+Worker 独立检查任务表的截止日期和最新调查。当前飞书表按日期填写，助理在北京时间截止日前一天、当天和次日的 09:00 各提醒一次。若表字段改为带时刻，则按截止前 24 小时、截止时和超期 24 小时处理。完成、取消或改期后，发送前会重新核实。风险、待补证事项和需要协调的群内分歧也会触发项目提醒。
 
-## 本地配置与部署
+打开助理首页的“哪些情况会主动提醒我？”可以查看本项目已填截止日期的任务数，以及已订阅飞书私聊的接收人。口头催办会在项目群中提及核实过的职责人，时间与风险提醒则发至已订阅成员的飞书私聊。
 
-本地服务使用 Docker Compose。后端目录为 `backend/`，默认 API 地址为
-`http://127.0.0.1:18081`，接口文档为 `/docs`。
+从代码阅读时，主动提醒从 [Worker](backend/app/worker.py) 进入[项目提醒服务](backend/app/services/project_attention.py)和[截止时间判断](backend/app/services/deadline_triggers.py)。用户交代催办从[问答执行器](backend/app/agent/project_question.py)进入[催办工具](backend/app/tools/project_reminders.py)和[催办服务](backend/app/services/task_nudges.py)。两条路径均由[飞书发件流程](backend/app/services/task_bridge.py)核对发送资格及回执。
 
-1. 将 `backend/.env.example` 复制为 `backend/.env`，填写独立的数据库密码和模型配置。
-2. 首次部署须初始化数据库应用账号和 schema；相关脚本为
-   `backend/scripts/create_app_user.sql`，应用账号密码须与 `.env` 一致。
-3. 构建后端镜像，以管理账号执行 Alembic 迁移，再启动 API 和 Worker。
-   现有环境升级前先停止旧 Worker，确认没有未处理的 running 任务。
-4. 文件检索读取 `backend/var/knowledge` 中自行放入的 Markdown 或文本文件。
+## 从代码看数据流
 
-详细配置与学习记录见 [backend/README.md](backend/README.md)。
-Vue 源码见 [frontend/](frontend/)，其历史说明与接口契约不代表当前后端能力。
-根目录旧 `run.py` 依赖已移除的历史模块，不作为当前项目入口上传。
+| 想了解的流程 | 阅读入口 |
+|---|---|
+| 群聊如何形成口头任务并同步到任务表 | [会话与双向同步](backend/docs/conversation-two-way-sync.md) |
+| 表格变更怎样进入调查、如何保存来源 | [表格后台同步](backend/docs/task-background-sync.md) · [持续调查](backend/docs/investigations.md) |
+| 确认和驳回会触发哪些外部操作 | [风险审核与写回](backend/docs/review-writeback.md) |
+| 同一人连续追问时怎样取到前文 | [业务会话与问答上下文](backend/docs/业务会话与问答上下文.md) |
+| Worker 的领取、租约与恢复 | [执行流程](backend/docs/EXECUTION_FLOW.md) |
 
-## 验证
+## 本地运行与核对
 
-在后端目录使用已构建的镜像：
+Vue 工作台和 FastAPI 使用本地 Docker 部署。PostgreSQL 保存原始消息、任务快照、执行记录和同步账本。采集、同步及 Worker 各自后台运行，网页关闭后仍可处理事件。[部署操作](backend/docs/CI_CD.md)
 
-```sh
-docker compose exec -T api python -m unittest discover -s tests -p test_tools.py -v
-docker compose --profile maintenance run --rm -T migrate python -m unittest discover -s tests -p test_run_repository.py -v
-```
+在工作台的“消息与同步”中查看授权范围、采集心跳和消息时间，再从任务详情核对原始证据与表格读回结果。新项目的消息列表可以为空。单次模型执行完成、任务已分派、负责人已接单以及外部写入成功，分别以各自的业务记录为准。
 
-数据库测试使用独立临时 schema。`tests/verify_worker_lease.py` 是真实模型验收及故障注入脚本，
-会创建任务并对专用测试任务注入租约过期；它不是无副作用的健康检查。
-
-当前已验证正常执行、心跳续租、过期提交拒绝及行锁等待期间租约过期边界。
-租约丢失不会自动重新执行任务；取消本地协程也不能撤销已发生的外部操作。
-
-密钥、数据库文件、虚拟环境、依赖、日志、验证数据和需求附件不进入仓库。
+本地文件及验证数据保存在 E 盘的项目目录。密钥、运行数据、备份和需求附件不进入仓库。

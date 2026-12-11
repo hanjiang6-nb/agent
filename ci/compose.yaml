@@ -1,0 +1,29 @@
+services:
+  db:
+    image: postgres:17.11-bookworm
+    environment:
+      POSTGRES_USER: ci_owner
+      POSTGRES_PASSWORD: ${CI_DATABASE_PASSWORD:?isolated test password required}
+      POSTGRES_DB: agent_ci
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ci_owner -d agent_ci"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  check:
+    image: ${BACKEND_IMAGE:-agent-workbench-learning-api}
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: agent_ci
+      DB_USER: ci_owner
+      DB_PASSWORD: ${CI_DATABASE_PASSWORD:?isolated test password required}
+      CI_ISOLATED_DATABASE: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ../backend/var/ci:/app/var/ci
+    command: ["python", "-m", "scripts.ci_checks"]

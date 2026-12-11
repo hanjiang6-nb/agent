@@ -33,6 +33,11 @@ class ToolTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["error"]["code"], "DIVISION_BY_ZERO")
 
+    async def test_validation_feedback_identifies_field_without_echoing_input(self):
+        result = await self.executor.execute("calculate", '{"operation":"invalid-private-value","a":1,"b":2}')
+        self.assertEqual(result["error"]["fields"][0]["path"], "operation")
+        self.assertNotIn("invalid-private-value", str(result))
+
     async def test_unknown_tool(self):
         result = await self.executor.execute("unregistered", '{}')
         self.assertEqual(result["error"]["code"], "UNKNOWN_TOOL")

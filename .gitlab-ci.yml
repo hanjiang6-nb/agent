@@ -1,0 +1,73 @@
+stages: [check, test, build, deploy]
+
+frontend:
+  stage: check
+  image: node:24-alpine
+  script:
+    - cd frontend
+    - npm ci --no-audit --no-fund
+    - npm run check
+    - npm run test:input
+    - npm run build
+  artifacts:
+    paths: [frontend/dist/]
+    expire_in: 7 days
+
+backend:
+  stage: test
+  image: python:3.13-slim-bookworm
+  services:
+    - name: postgres:17.11-bookworm
+      alias: ci-db
+  variables:
+    POSTGRES_DB: agent_ci
+    POSTGRES_USER: ci_owner
+    POSTGRES_PASSWORD: "$CI_DATABASE_PASSWORD"
+    DB_HOST: ci-db
+    DB_PORT: "5432"
+    DB_NAME: agent_ci
+    DB_USER: ci_owner
+    DB_PASSWORD: "$CI_DATABASE_PASSWORD"
+    CI_ISOLATED_DATABASE: "1"
+  script:
+    - test -n "$CI_DATABASE_PASSWORD"
+    - cd backend
+    - pip install --no-cache-dir -r requirements.txt
+    - python -m compileall -q app scripts
+    - python -m scripts.ci_checks
+  artifacts:
+    when: always
+    reports:
+      junit: backend/var/ci/backend.xml
+    paths: [backend/var/ci/backend.xml]
+    expire_in: 7 days
+
+images:
+  stage: build
+  image: docker:27-cli
+  services: [docker:27-dind]
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - docker build -t "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA" backend
+    - docker build -t "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA" frontend
+    - docker push "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA"
+    - docker push "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA"
+
+# This job runs on a dedicated, protected Linux shell runner. No app secrets are
+# placed in artifacts; the target's existing backend/.env remains on that host.
+deploy_local:
+  stage: deploy
+  tags: [agent-local-deploy]
+  resource_group: agent-workbench
+  environment:
+    name: local-demo
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+  script:
+    - test -n "$AGENT_DEPLOY_ROOT"
+    - docker pull "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA"
+    - docker pull "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA"
+    - python3 scripts/deploy_local.py --root "$AGENT_DEPLOY_ROOT" --backend-image "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA" --frontend-image "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA"
